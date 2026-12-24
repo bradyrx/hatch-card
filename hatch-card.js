@@ -1767,6 +1767,7 @@ class HatchCard extends i$1 {
     // leaves vertical panning to the browser (which then sends pointercancel),
     // a drag only starts after clear horizontal movement, and the service is
     // called once on release. The hidden native input remains for keyboard use.
+    // Touches stay in the slider, so a pop-up card's swipe-to-close can't take the drag.
     _renderSlider({ key, icon, label, value, min, max, step = 1, color, onCommit }) {
         const preview = this._sliderPreview;
         const shown = preview && preview.key === key ? preview.value : value;
@@ -1785,6 +1786,7 @@ class HatchCard extends i$1 {
                     @pointerup="${this._sliderPointerUp}"
                     @pointercancel="${this._sliderPointerCancel}"
                     @click="${() => this._sliderClick(key)}"
+                    @touchstart="${(e) => e.stopPropagation()}"
                 >
                     <div class="slider-track">
                         <div 

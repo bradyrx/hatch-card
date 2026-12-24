@@ -245,6 +245,19 @@ test("without expand_sliders a tap still sets the value", async () => {
   card.remove();
 });
 
+test("a touch on a slider doesn't start a swipe on a pop-up around the card", async () => {
+  const { card } = makeHatch({ show_volume_slider: true });
+  await card.updateComplete;
+  let reached = 0;
+  document.body.addEventListener("touchstart", () => reached++);
+  const touch = (sel) => $(card, sel).dispatchEvent(new Event("touchstart", { bubbles: true, composed: true }));
+  touch(".slider-container");
+  assert.equal(reached, 0);
+  touch(".info");
+  assert.equal(reached, 1, "the rest of the card still can");
+  card.remove();
+});
+
 test("touches in the large slider don't reach a pop-up around the card", async () => {
   const { card } = makeHatch({ show_volume_slider: true, expand_sliders: true });
   await card.updateComplete;

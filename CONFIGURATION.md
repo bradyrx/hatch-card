@@ -381,7 +381,7 @@ presets:
     from: "06:00"
   - name: Bedtime
     entity: input_text.hatch_preset_bedtime
-    from: "17:00"
+    from: "18:00"
 ```
 
 ## Scene Configuration
