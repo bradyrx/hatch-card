@@ -12,7 +12,8 @@ with any media player.
 
 ## Layout
 
-- `src/hatch-card.js`: the whole card, in one file.
+- `src/presets.js`: reads, writes and picks presets (no DOM).
+- `src/hatch-card.js`: the rest of the card, in one file.
   - Sound helpers (`soundSourceFor`, `formatSoundName`, `getSoundIcon`) at the top.
   - ESPHome Hatch firmware helpers (`findHatchFirmware`, `HF_*`, `hf*`) after the timer helpers.
   - `HatchCard`: the card. Its `_hf*` methods are the ESPHome Hatch firmware's

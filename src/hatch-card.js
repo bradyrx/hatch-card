@@ -9,6 +9,7 @@
  */
 import { LitElement, html, css } from "lit";
 import { live } from "lit/directives/live.js";
+import { PRESET_MAX_LENGTH, PRESET_NAME_MAX_LENGTH, defaultPreset, encodePreset, minutesNow, resolvePresets } from "./presets.js";
 
 const cardVersion = "2.1.0";
 console.info(`%c HATCH-CARD %c v${cardVersion} `, "color: white; background: #039be5; font-weight: 700;", "color: #039be5; background: white; font-weight: 700;");
@@ -150,7 +151,7 @@ function soundOptionGroups(source, values) {
 }
 
 const DEFAULT_TIMER_PRESETS = [15, 30, 60, 120];
-const DEFAULT_CONTROLS_ORDER = ['brightness', 'effect', 'clock_brightness', 'volume_slider', 'volume_presets', 'sound', 'favorites', 'scenes', 'timer', 'schedule', 'time', 'toddler_lock'];
+const DEFAULT_CONTROLS_ORDER = ['presets', 'brightness', 'effect', 'clock_brightness', 'volume_slider', 'volume_presets', 'sound', 'favorites', 'scenes', 'timer', 'schedule', 'time', 'toddler_lock'];
 const DEFAULT_TIMER_STEP = 5;
 const TIMER_END_ACTIONS = ["turn_off_light", "stop_sound", "set_light_color", "set_volume"];
 const TIMER_METADATA_SOURCE = "hatch-card";
@@ -390,7 +391,11 @@ function hfRelative(ms) {
 // Movement (px) after which a press is treated as a scroll/drag instead of a tap.
 const TAP_MOVE_THRESHOLD = 10;
 const SLIDER_DRAG_THRESHOLD = 8;
+const EXPAND_DRAG_THRESHOLD = 4;
 const PENDING_VALUE_TIMEOUT = 5000;
+// How long to wait for the device to report one step before sending the next.
+const STEP_TIMEOUT = 3000;
+const STEP_POLL = 50;
 
 const COLOR_NAMES = {
     'red': [255, 0, 0],
@@ -456,11 +461,18 @@ class HatchCard extends LitElement {
             _sliderPreview: {},
             _hfLists: { state: true },
             _hfDialog: { state: true },
+            _dialog: { state: true },
+            _powerTarget: { state: true },
         };
     }
 
     constructor() {
         super();
+        this._dialog = null;
+        this._powerTarget = null;
+        this._runId = 0;
+        this._sliders = {};
+        this._sliderMoved = false;
         this._holdFired = false;
         this._timerRemaining = '';
         this._timerPercent = 0;
@@ -545,6 +557,10 @@ class HatchCard extends LitElement {
             timer_presets: DEFAULT_TIMER_PRESETS,
             scenes: [],
             scenes_per_row: 4,
+            show_power_button: false,
+            expand_sliders: false,
+            show_presets: false,
+            presets: [],
             controls_order: DEFAULT_CONTROLS_ORDER,
             ...config,
         };
@@ -1200,6 +1216,7 @@ class HatchCard extends LitElement {
                 case 'sound': return this._config.show_sound_control && soundSource?.options.length > 0;
                 case 'effect': return this._effectVisible(lightState);
                 case 'scenes': return this._config.show_scenes;
+                case 'presets': return this._presetButtonCount() > 0;
                 case 'favorites': return this._favoritesVisible();
                 case 'schedule': return this._scheduleVisible();
                 case 'timer': return this._config.show_timer && !!this._timerMode();
@@ -1227,7 +1244,7 @@ class HatchCard extends LitElement {
                 ${showExpandedControls ? this._renderExpandedControls(isOn, lightColor, brightness, volumeLevel, mediaState, hasLight, soundSource, lightState) : ''}
                 </div>      
             </ha-card>
-            ${this._hfDialog ? this._renderScheduleDialog() : ''}
+            ${this._hfDialog ? this._renderScheduleDialog() : this._renderDialog()}
         `;
     }
 
@@ -1255,6 +1272,7 @@ class HatchCard extends LitElement {
                 </div>
                 <div class="actions">
                     ${this._config.show_battery_indicator ? this._renderBatteryIndicator() : ''}
+                    ${this._config.show_power_button ? this._renderPowerButton(lightColor) : ''}
                     ${this._config.show_volume_buttons ? html`
                         ${this._renderVolumeButton(-Math.abs(this._config.volume_step), 'mdi:volume-minus', lightColor)}
                         <div class="volume-percent">${volumePercent}%</div>
@@ -1303,6 +1321,7 @@ class HatchCard extends LitElement {
                     ${secondaryInfo ? html`<div class="secondary-info">${secondaryInfo}</div>` : ''}
                 </div>
                 ${this._config.show_battery_indicator ? this._renderBatteryIndicator(true) : ''}
+                ${this._config.show_power_button ? this._renderPowerButton(lightColor, true) : ''}
                 ${showExpandButton ? html`
                     <div class="expand-button vertical"
                         role="button"
@@ -1345,6 +1364,10 @@ class HatchCard extends LitElement {
             effect: {
                 is_visible: () => this._effectVisible(lightState),
                 render: () => this._renderEffectControl(lightState),
+            },
+            presets: {
+                is_visible: () => this._presetButtonCount() > 0,
+                render: () => this._renderPresetsControl(lightColor),
             },
             scenes: {
                 is_visible: () => this._config.show_scenes && this._config.scenes && this._config.scenes.length > 0,
@@ -1623,21 +1646,26 @@ class HatchCard extends LitElement {
     // leaves vertical panning to the browser (which then sends pointercancel),
     // a drag only starts after clear horizontal movement, and the service is
     // called once on release. The hidden native input remains for keyboard use.
+    // Touches stay in the slider, so a pop-up card's swipe-to-close can't take the drag.
     _renderSlider({ key, icon, label, value, min, max, step = 1, color, onCommit }) {
         const preview = this._sliderPreview;
         const shown = preview && preview.key === key ? preview.value : value;
         const percent = Math.max(0, Math.min(100, (shown / max) * 100));
-        const slider = { key, min, max, step, onCommit };
+        const slider = { key, min, max, step, onCommit, value };
+        // The large slider is drawn from the same values, later in this render.
+        this._sliders[key] = { ...slider, label, color, shown, percent };
 
         return html`
             <div class="control-row">
                 <ha-icon icon="${icon}"></ha-icon>
-                <div class="slider-container ${preview && preview.key === key ? 'dragging' : ''}"
+                <div class="slider-container ${this._config.expand_sliders ? 'handle' : ''} ${preview && preview.key === key ? 'dragging' : ''}"
                     style="--control-color: ${color}"
                     @pointerdown="${(e) => this._sliderPointerDown(e, slider)}"
                     @pointermove="${this._sliderPointerMove}"
                     @pointerup="${this._sliderPointerUp}"
                     @pointercancel="${this._sliderPointerCancel}"
+                    @click="${() => this._sliderClick(key)}"
+                    @touchstart="${(e) => e.stopPropagation()}"
                 >
                     <div class="slider-track">
                         <div 
@@ -1663,7 +1691,11 @@ class HatchCard extends LitElement {
 
     _sliderValueFromEvent(slider, el, e) {
         const rect = el.getBoundingClientRect();
-        const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+        let ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+        if (slider.large) ratio = rect.height > 0 ? (rect.bottom - e.clientY) / rect.height : 0;
+        // With expand_sliders the level moves with the finger from where it is,
+        // rather than jumping to the finger.
+        else if (this._config.expand_sliders) ratio = (slider.value || 0) / slider.max + (rect.width > 0 ? (e.clientX - slider.startX) / rect.width : 0);
         const raw = Math.max(0, Math.min(1, ratio)) * slider.max;
         const stepped = Math.round(raw / slider.step) * slider.step;
         return parseFloat(Math.max(slider.min, Math.min(slider.max, stepped)).toFixed(4));
@@ -1671,6 +1703,7 @@ class HatchCard extends LitElement {
 
     _sliderPointerDown(e, slider) {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
+        this._sliderMoved = false;
         this._sliderDrag = {
             ...slider,
             el: e.currentTarget,
@@ -1679,12 +1712,13 @@ class HatchCard extends LitElement {
             startY: e.clientY,
             active: false,
         };
-        if (e.pointerType === 'mouse') this._startSliderDrag(e);
+        if (slider.large || (e.pointerType === 'mouse' && !this._config.expand_sliders)) this._startSliderDrag(e);
     }
 
     _startSliderDrag(e) {
         const drag = this._sliderDrag;
         drag.active = true;
+        this._sliderMoved = true;
         try { drag.el.setPointerCapture(drag.pointerId); } catch (_) {}
         this._sliderPreview = { key: drag.key, value: this._sliderValueFromEvent(drag, drag.el, e) };
     }
@@ -1693,13 +1727,15 @@ class HatchCard extends LitElement {
         const drag = this._sliderDrag;
         if (!drag || drag.pointerId !== e.pointerId) return;
         if (!drag.active) {
+            const threshold = this._config.expand_sliders ? EXPAND_DRAG_THRESHOLD : SLIDER_DRAG_THRESHOLD;
             const dx = Math.abs(e.clientX - drag.startX);
             const dy = Math.abs(e.clientY - drag.startY);
-            if (dy > SLIDER_DRAG_THRESHOLD && dy >= dx) {
+            if (dy > threshold && dy >= dx) {
+                this._sliderMoved = true;
                 this._sliderDrag = null;
                 return;
             }
-            if (dx > SLIDER_DRAG_THRESHOLD) this._startSliderDrag(e);
+            if (dx > threshold) this._startSliderDrag(e);
             return;
         }
         e.preventDefault();
@@ -1711,7 +1747,17 @@ class HatchCard extends LitElement {
         if (!drag || drag.pointerId !== e.pointerId) return;
         this._sliderDrag = null;
         this._sliderPreview = null;
+        // With expand_sliders a tap opens the large slider instead (_sliderClick).
+        if (!drag.active && this._config.expand_sliders) return;
         drag.onCommit(this._sliderValueFromEvent(drag, drag.el, e));
+    }
+
+    // Opens on click, not pointerup: on touch screens the click that follows a
+    // pointerup would land on the new dialog's backdrop and close it.
+    _sliderClick(key) {
+        if (!this._config.expand_sliders || this._sliderMoved) return;
+        this._vibrate();
+        this._dialog = { type: 'slider', key };
     }
 
     _sliderPointerCancel(e) {
@@ -1922,6 +1968,233 @@ class HatchCard extends LitElement {
                     })}
                 </div>
             </div>
+        `;
+    }
+
+    // === Power, presets and their dialogs ===
+
+    _isAnythingOn() {
+        const state = (id) => (id ? this.hass.states[id]?.state : null);
+        return state(this._config.light_entity) === 'on' || state(this._config.media_player_entity) === 'playing';
+    }
+
+    _renderPowerButton(lightColor, isVertical = false) {
+        const on = this._powerTarget ?? this._isAnythingOn();
+        return html`
+            <button class="action-button icon-button power-button ${isVertical ? 'vertical' : ''} ${on ? 'tinted' : ''}"
+                style="${on ? `--control-color: ${lightColor}` : ''}"
+                aria-label="Power" aria-pressed="${on ? 'true' : 'false'}"
+                @click="${(e) => { e.stopPropagation(); this._vibrate(); this._togglePower(); }}">
+                <ha-icon icon="mdi:power"></ha-icon>
+            </button>
+        `;
+    }
+
+    _presets() {
+        return resolvePresets(this._config, this.hass);
+    }
+
+    // The filled presets, and the save button when a preset has a helper.
+    _presetButtonCount() {
+        if (!this._config?.show_presets) return 0;
+        const presets = this._presets();
+        return presets.filter((p) => p.filled).length + (presets.some((p) => p.entity) ? 1 : 0);
+    }
+
+    _renderPresetsControl(lightColor) {
+        const presets = this._presets();
+        return html`
+            <div class="control-row scenes presets-row">
+                <ha-icon icon="mdi:star-outline"></ha-icon>
+                <div class="scene-buttons" style="--scenes-per-row: ${this._config.scenes_per_row || 4}">
+                    ${presets.filter((p) => p.filled).map((p) => html`
+                        <button class="action-button" style="--control-color: ${p.color ? `rgb(${p.color.join(',')})` : lightColor}"
+                            @click="${() => { this._vibrate(); this._applyPreset(p); }}">
+                            ${p.icon ? html`<ha-icon icon="${p.icon}"></ha-icon>` : ''}
+                            <span>${p.name}</span>
+                        </button>
+                    `)}
+                    ${presets.some((p) => p.entity) ? html`
+                        <button class="action-button" aria-label="Save a preset" @click="${() => { this._dialog = { type: 'presets', names: {} }; }}">
+                            <ha-icon icon="mdi:content-save-outline"></ha-icon>
+                        </button>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+    }
+
+    async _togglePower() {
+        const on = !(this._powerTarget ?? this._isAnythingOn());
+        if (!on) return this._applySettings({ brightness: 0, sound: '' }, false);
+        const preset = defaultPreset(this._presets(), minutesNow(this.hass.config?.time_zone));
+        if (preset) return this._applyPreset(preset);
+        return this._run(true, async (step) => {
+            const { light_entity: light, media_player_entity: player } = this._config;
+            if (light) await step('light', 'turn_on', { entity_id: light }, () => this.hass.states[light]?.state === 'on');
+            await step('media_player', 'media_play', { entity_id: player });
+        });
+    }
+
+    _applyPreset(preset) {
+        return this._applySettings(preset, preset.brightness > 0 || !!preset.sound || null);
+    }
+
+    // The light and sound of a Hatch share one state on the device, and a
+    // command is built from the last state it reported. So each step waits for
+    // the one before it to show up, or the second could undo the first. The
+    // volume goes before the sound, so a loud last volume is never heard.
+    _applySettings({ brightness, color, sound, volume }, target) {
+        const { light_entity: light, media_player_entity: player } = this._config;
+        const lightOn = () => this.hass.states[light]?.state === 'on';
+        const playing = () => this.hass.states[player]?.state === 'playing';
+        // A Rest Baby sends its last reported volume again with every sound.
+        const volumeSet = () => Math.abs((this.hass.states[player]?.attributes.volume_level ?? 0) * 100 - volume) < 1;
+        return this._run(target, async (step) => {
+            if (light && brightness === 0 && lightOn()) {
+                await step('light', 'turn_off', { entity_id: light }, () => !lightOn());
+            }
+            if (sound === '' && playing()) {
+                await step('media_player', this._stopSoundService(), { entity_id: player }, () => !playing());
+            }
+            if (volume !== undefined) {
+                await step('media_player', 'volume_set', { entity_id: player, volume_level: volume / 100 }, volumeSet);
+            }
+            if (light && brightness !== 0 && (brightness !== undefined || color)) {
+                const data = { entity_id: light };
+                if (brightness !== undefined) data.brightness_pct = brightness;
+                if (color) data.rgb_color = color;
+                await step('light', 'turn_on', data, lightOn);
+            }
+            if (sound) {
+                const source = soundSourceFor(this._config, this.hass);
+                if (!playing() || source?.current !== sound) await step(() => this._selectSound(source, sound, { force: true }));
+            }
+        });
+    }
+
+    // Runs steps in order. A newer run stops an older one, so the last tap wins.
+    async _run(target, steps) {
+        const run = ++this._runId;
+        this._powerTarget = target;
+        const step = async (domain, service, data, done) => {
+            if (run !== this._runId) return;
+            try {
+                await (typeof domain === 'function' ? domain() : this.hass.callService(domain, service, data));
+            } catch (_) {
+                return; // Home Assistant shows the error; the other steps still run.
+            }
+            const end = Date.now() + STEP_TIMEOUT;
+            while (done && !done() && run === this._runId && Date.now() < end) {
+                await new Promise((resolve) => setTimeout(resolve, STEP_POLL));
+            }
+        };
+        await steps(step);
+        if (run === this._runId) this._powerTarget = null;
+    }
+
+    _currentSettings() {
+        const light = this._config.light_entity;
+        const lightState = this.hass.states[light];
+        const playing = this.hass.states[this._config.media_player_entity]?.state === 'playing';
+        const settings = {
+            sound: playing ? soundSourceFor(this._config, this.hass)?.current || undefined : '',
+            volume: Math.round(this._getVolumeLevel() * 100),
+        };
+        if (lightState) {
+            const on = lightState.state === 'on';
+            const level = this._getPending('brightness', light) ?? lightState.attributes.brightness ?? 0;
+            settings.brightness = on ? Math.max(1, Math.round((level / 255) * 100)) : 0;
+            if (on && lightState.attributes.rgb_color) settings.color = [...lightState.attributes.rgb_color];
+        }
+        return settings;
+    }
+
+    async _savePreset(preset) {
+        const name = (this._dialog?.names?.[preset.index] ?? preset.name).trim() || preset.name;
+        const value = encodePreset({ ...this._currentSettings(), name });
+        const show = (message, error = false) => {
+            if (this._dialog?.type === 'presets') this._dialog = { ...this._dialog, message, error };
+        };
+        if (value.length > PRESET_MAX_LENGTH) return show('This preset is too long to save. Try a shorter name.', true);
+        try {
+            await this.hass.callService('input_text', 'set_value', { entity_id: preset.entity, value });
+            show(`Saved ${name}`);
+        } catch (err) {
+            show(`Couldn't save: ${err?.message || err}`, true);
+        }
+    }
+
+    _closeDialog() {
+        const dialog = this.shadowRoot?.querySelector('dialog.hc-dialog');
+        if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+        this._dialog = null;
+        this._sliderDrag = null;
+        this._sliderPreview = null;
+    }
+
+    _renderDialog() {
+        if (!this._dialog) return '';
+        const slider = this._dialog.type === 'slider' ? this._sliders[this._dialog.key] : null;
+        if (this._dialog.type === 'slider' && !slider) return '';
+        const title = slider ? slider.label : 'Save current settings';
+        // Pop-up cards close on swipes and outside clicks, so touches stay in here.
+        // The close event arrives late, when another dialog may already be open.
+        const stop = (e) => e.stopPropagation();
+        return html`
+            <dialog class="hf-dialog hc-dialog ${slider ? 'hc-slider-dialog' : ''}" aria-label="${title}"
+                @close="${(e) => { if (e.currentTarget.isConnected && !e.currentTarget.open) this._closeDialog(); }}"
+                @touchstart="${stop}" @touchmove="${stop}" @touchend="${stop}"
+                @click="${(e) => { e.stopPropagation(); if (e.target === e.currentTarget) this._closeDialog(); }}">
+                <div class="hf-dialog-inner" tabindex="-1" autofocus>
+                    <div class="hf-head">
+                        <div class="hf-title">${title}</div>
+                        <button class="action-button icon-button hf-plain" aria-label="Close" @click="${() => this._closeDialog()}"><ha-icon icon="mdi:close"></ha-icon></button>
+                    </div>
+                    ${slider ? this._renderLargeSlider(slider) : this._renderPresetForm()}
+                </div>
+            </dialog>
+        `;
+    }
+
+    _renderLargeSlider(slider) {
+        const large = { ...slider, large: true };
+        return html`
+            <div class="hc-slider-value">${Math.round(slider.percent)}%</div>
+            <div class="slider-container large handle ${this._sliderPreview ? 'dragging' : ''}" style="--control-color: ${slider.color}"
+                @pointerdown="${(e) => this._sliderPointerDown(e, large)}"
+                @pointermove="${this._sliderPointerMove}"
+                @pointerup="${this._sliderPointerUp}"
+                @pointercancel="${this._sliderPointerCancel}"
+            >
+                <div class="slider-track"><div class="slider-fill" style="height: ${slider.percent}%;"></div></div>
+                <input type="range" class="slider-input" aria-label="${slider.label}" aria-orientation="vertical"
+                    min="${slider.min}" max="${slider.max}" step="${slider.step}" .value="${String(slider.shown)}"
+                    @change="${(e) => slider.onCommit(parseFloat(e.target.value))}" />
+            </div>
+        `;
+    }
+
+    _renderPresetForm() {
+        const now = this._currentSettings();
+        const source = soundSourceFor(this._config, this.hass);
+        const summary = [
+            now.brightness === undefined ? '' : now.brightness ? `Light ${now.brightness}%` : 'Light off',
+            now.sound ? soundDisplayName(source, now.sound) : 'No sound',
+            `Volume ${now.volume}%`,
+        ].filter(Boolean).join(' • ');
+        const off = !this._isAnythingOn();
+        const { message, error, names } = this._dialog;
+        return html`
+            <div class="hf-sched-sub">${off ? 'Turn on the light or sound first, then save it here.' : summary}</div>
+            ${message ? html`<div class="hf-message ${error ? 'error' : ''}" role="status">${message}</div>` : ''}
+            ${this._presets().filter((p) => p.entity).map((p) => html`
+                <div class="hc-preset">
+                    <input class="hf-input" aria-label="Preset name" maxlength="${PRESET_NAME_MAX_LENGTH}" .value="${live(names[p.index] ?? p.name)}"
+                        @input="${(e) => { this._dialog = { ...this._dialog, names: { ...this._dialog.names, [p.index]: e.target.value } }; }}">
+                    <button class="action-button" ?disabled="${off}" aria-label="Save to ${p.name}" @click="${() => this._savePreset(p)}">${p.filled ? 'Replace' : 'Save'}</button>
+                </div>
+            `)}
         `;
     }
 
@@ -2717,6 +2990,7 @@ class HatchCard extends LitElement {
         this._vibrate();
         switch (action.action) {
             case 'toggle': this._toggleDevice(); break;
+            case 'power': this._togglePower(); break;
             case 'more-info': this._showMoreInfo(); break;
             case 'call-service': this._callService(action); break;
             case 'navigate':
@@ -2964,17 +3238,17 @@ class HatchCard extends LitElement {
         if (!source || !value || (!force && value === source.current)) return;
         this._vibrate();
         if (source.kind === 'select') {
-            this.hass.callService(source.domain === 'input_select' ? 'input_select' : 'select', 'select_option', {
+            return this.hass.callService(source.domain === 'input_select' ? 'input_select' : 'select', 'select_option', {
                 entity_id: source.entityId,
                 option: value,
             });
         } else if (source.kind === 'source') {
-            this.hass.callService('media_player', 'select_source', {
+            return this.hass.callService('media_player', 'select_source', {
                 entity_id: this._config.media_player_entity,
                 source: value,
             });
         } else {
-            this.hass.callService('media_player', 'select_sound_mode', {
+            return this.hass.callService('media_player', 'select_sound_mode', {
                 entity_id: this._config.media_player_entity,
                 sound_mode: value,
             });
@@ -3289,6 +3563,9 @@ class HatchCard extends LitElement {
                     break;
                 case 'effect':
                     enabled = hasLight && this._effectVisible(lightState);
+                    break;
+                case 'presets':
+                    rows += Math.ceil(this._presetButtonCount() / Math.max(1, parseInt(c.scenes_per_row, 10) || 4));
                     break;
                 case 'scenes':
                     if (!!c.show_scenes && Array.isArray(c.scenes) && c.scenes.length > 0) {
@@ -3728,6 +4005,54 @@ class HatchCard extends LitElement {
                 height: 0;
             }
             .slider-input::-moz-range-thumb { width: 0; height: 0; border: 0; }
+            /* A grab handle at the end of the fill, which keeps room for it at 0%. */
+            .slider-container.handle .slider-fill { min-width: 20px; border-radius: inherit; }
+            .slider-container.handle .slider-fill::after {
+                content: "";
+                position: absolute;
+                top: 25%;
+                right: 8px;
+                width: 4px;
+                height: 50%;
+                border-radius: 2px;
+                background: #fff;
+                box-shadow: 0 0 2px rgba(0, 0, 0, 0.45);
+                transition: transform 120ms ease-out;
+            }
+            .slider-container.handle.dragging .slider-fill::after { transform: scale(1.5, 1.2); }
+            .slider-container.large.handle .slider-fill { min-height: 28px; }
+            .slider-container.large.handle .slider-fill::after {
+                top: 12px;
+                right: calc(50% - 20px);
+                width: 40px;
+                height: 4px;
+            }
+            .slider-container.large.handle.dragging .slider-fill::after { transform: scale(1.2, 1.5); }
+            .slider-container.large {
+                flex: none;
+                align-self: center;
+                width: 110px;
+                height: min(320px, 50vh);
+                border-radius: 28px;
+                touch-action: none;
+            }
+            .slider-container.large .slider-fill {
+                top: auto;
+                bottom: 0;
+                width: 100%;
+                transition-property: height;
+            }
+            .hf-dialog.hc-slider-dialog { width: min(320px, calc(100vw - 32px)); }
+            .hc-slider-value {
+                text-align: center;
+                font-size: var(--ha-font-size-3xl, 32px);
+                font-variant-numeric: tabular-nums;
+            }
+            .hc-preset { display: flex; align-items: center; gap: var(--_control-gap); }
+            .hc-preset .hf-input { flex: 1; min-width: 0; }
+            .hc-preset .action-button { flex: 0 0 96px; }
+            .power-button.vertical { position: absolute; top: 12px; right: 4px; z-index: 2; }
+            .battery-indicator + .power-button.vertical { right: auto; left: 4px; }
             .action-buttons, .preset-buttons, .timer-buttons {
                 display: flex;
                 gap: var(--_control-gap);
@@ -4414,6 +4739,9 @@ class HatchCardEditor extends LitElement {
             timer_step: DEFAULT_TIMER_STEP,
             timer_end_actions: defaultTimerEndActions(!!config.light_entity),
             scenes_per_row: 4,
+            show_power_button: false,
+            expand_sliders: false,
+            show_presets: false,
             show_toddler_lock: false,
             show_clock_brightness: false,
             show_time: false,
@@ -4710,6 +5038,9 @@ class HatchCardEditor extends LitElement {
 
         const controlsContent = html`
             <div class="switches">
+                <label class="switch-wrapper"><ha-switch id="show_power_button" .checked="${this._config?.show_power_button === true}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Show Power Button</span><div class="switch-description">Turns the light and sound on or off together</div></div></label>
+                <label class="switch-wrapper"><ha-switch id="expand_sliders" .checked="${this._config?.expand_sliders === true}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Large Sliders</span><div class="switch-description">Tapping a slider opens a large one</div></div></label>
+                <label class="switch-wrapper"><ha-switch id="show_presets" .checked="${this._config?.show_presets === true}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Show Presets</span><div class="switch-description">Set up presets in YAML</div></div></label>
                 <label class="switch-wrapper"><ha-switch id="show_volume_buttons" .checked="${this._config?.show_volume_buttons !== false}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Show Volume Buttons</span></div></label>
                 <label class="switch-wrapper"><ha-switch id="show_volume_slider" .checked="${this._config?.show_volume_slider === true}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Show Volume Slider</span></div></label>
                 <label class="switch-wrapper"><ha-switch id="show_expand_button" .checked="${this._config?.show_expand_button === true}" @change="${this._valueChanged}"></ha-switch><div class="switch-label"><span>Show Expand Button</span><div class="switch-description">Hide controls behind a toggle button</div></div></label>

@@ -8,6 +8,7 @@ Every option of [Hatch Card](README.md). The visual editor covers all of them.
 - [Timer](#timer)
 - [A Hatch on the ESPHome firmware](#a-hatch-on-the-esphome-firmware)
 - [Time Selector](#time-selector-v150)
+- [Presets](#presets)
 - [Scene Configuration](#scene-configuration)
 - [Use Cases & Examples](#use-cases--examples)
 - [Actions](#actions)
@@ -27,7 +28,11 @@ Every option of [Hatch Card](README.md). The visual editor covers all of them.
 | `layout`                   | `string`  | `horizontal`        | Card layout. Can be `horizontal` or `vertical`.                                                |
 | `background_mode`          | `string`  | `full`              | Card background style: `full` (color fill), `volume` (fill based on volume), or `none`.        |
 | `secondary_info`           | `string`  | `Volume {volume}%`  | Custom text. Placeholders: `{volume}`, `{sound}`, `{favorite}`, `{brightness}`, `{next_schedule}`, `{turns_off}`. Set to `''` to hide. See [Secondary info](#secondary-info). |
-| `controls_order`           | `array`   | `[...]`             | The order of the expanded controls: `brightness`, `effect`, `clock_brightness`, `volume_slider`, `volume_presets`, `sound`, `favorites`, `scenes`, `timer`, `schedule`, `time`, `toddler_lock`. A control missing from your list doesn't show. |
+| `controls_order`           | `array`   | `[...]`             | The order of the expanded controls: `presets`, `brightness`, `effect`, `clock_brightness`, `volume_slider`, `volume_presets`, `sound`, `favorites`, `scenes`, `timer`, `schedule`, `time`, `toddler_lock`. A control missing from your list doesn't show. |
+| `show_power_button`        | `boolean` | `false`             | Show a power button for the light and the sound together. See [Presets](#presets) for what it starts. |
+| `expand_sliders`           | `boolean` | `false`             | Sliders get a handle and move with your finger from their current level; tapping one opens a large slider. |
+| `show_presets`             | `boolean` | `false`             | Show the preset buttons in the expanded view.                                                  |
+| `presets`                  | `array`   | `[]`                | The presets. See [Presets](#presets). YAML only.                                               |
 | `show_volume_buttons`      | `boolean` | `true`              | Show the volume up/down buttons.                                                               |
 | `show_volume_slider`       | `boolean` | `false`             | Show a volume slider in the expanded controls.                                                 |
 | `show_expand_button`       | `boolean` | `false`             | If `true`, additional controls are hidden behind an expand button.                             |
@@ -347,6 +352,37 @@ mode: single
 ```
 
 ---
+
+## Presets
+
+A preset holds a light level, color, sound and volume. With an `input_text` helper it can be saved from the card:
+set the Hatch how you like it, tap the save button and pick a preset. Everyone who uses the dashboard sees the same presets.
+
+| Name         | Type     | Description                                                                                       |
+| :----------- | :------- | :------------------------------------------------------------------------------------------------ |
+| `name`       | `string` | The name on the button. It can be changed when saving.                                            |
+| `icon`       | `string` | An icon for the button.                                                                           |
+| `entity`     | `string` | An `input_text` helper with a maximum length of 255. What is saved there wins over the values below. |
+| `from`       | `string` | The time of day (`"17:00"`) from which the power button starts this preset.                       |
+| `brightness` | `number` | Light level (0–100). `0` turns the light off.                                                     |
+| `color`      | `array`  | Light color, `[r, g, b]`.                                                                         |
+| `sound_mode` | `string` | The sound, as in the sound picker's list. `''` stops the sound.                                   |
+| `volume`     | `number` | Volume (0–100).                                                                                   |
+
+A preset with nothing saved or set has no button. Without a preset for the time of day, the power button turns on the
+light and plays the last sound. Turning off keeps the volume.
+
+```yaml
+show_power_button: true
+show_presets: true
+presets:
+  - name: Nap
+    entity: input_text.hatch_preset_nap
+    from: "06:00"
+  - name: Bedtime
+    entity: input_text.hatch_preset_bedtime
+    from: "18:00"
+```
 
 ## Scene Configuration
 
