@@ -30,7 +30,7 @@ Every option of [Hatch Card](README.md). The visual editor covers all of them.
 | `secondary_info`           | `string`  | `Volume {volume}%`  | Custom text. Placeholders: `{volume}`, `{sound}`, `{favorite}`, `{brightness}`, `{next_schedule}`, `{turns_off}`. Set to `''` to hide. See [Secondary info](#secondary-info). |
 | `controls_order`           | `array`   | `[...]`             | The order of the expanded controls: `presets`, `brightness`, `effect`, `clock_brightness`, `volume_slider`, `volume_presets`, `sound`, `favorites`, `scenes`, `timer`, `schedule`, `time`, `toddler_lock`. A control missing from your list doesn't show. |
 | `show_power_button`        | `boolean` | `false`             | Show a power button for the light and the sound together. See [Presets](#presets) for what it starts. |
-| `expand_sliders`           | `boolean` | `false`             | Tapping a slider opens a large one instead of changing the value. Dragging works either way.   |
+| `expand_sliders`           | `boolean` | `false`             | Sliders get a handle and move with your finger from their current level; tapping one opens a large slider. |
 | `show_presets`             | `boolean` | `false`             | Show the preset buttons in the expanded view.                                                  |
 | `presets`                  | `array`   | `[]`                | The presets. See [Presets](#presets). YAML only.                                               |
 | `show_volume_buttons`      | `boolean` | `true`              | Show the volume up/down buttons.                                                               |

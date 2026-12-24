@@ -205,10 +205,13 @@ test("expand_sliders: a drag sets the value, a tap opens a large slider", async 
     const bar = $(card, ".slider-container");
     box(bar, 200, 40);
 
-    pointer(bar, "pointerdown", 50, 20, type);
-    pointer(bar, "pointermove", 80, 20, type);
-    pointer(bar, "pointermove", 120, 20, type);
-    pointer(bar, "pointerup", 120, 20, type);
+    // Volume starts at 25%. The finger lands at 60% and moves 35% to the right.
+    pointer(bar, "pointerdown", 120, 20, type);
+    pointer(bar, "pointermove", 126, 20, type);
+    await card.updateComplete;
+    assert.equal(bar.querySelector(".slider-fill").style.width, "28%", "the level follows the finger without a jump");
+    pointer(bar, "pointermove", 190, 20, type);
+    pointer(bar, "pointerup", 190, 20, type);
     click(bar);
     await card.updateComplete;
     assert.deepEqual(calls.map((c) => c.data.volume_level), [0.6], type);

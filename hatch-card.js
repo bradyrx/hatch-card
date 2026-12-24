@@ -513,6 +513,7 @@ function hfRelative(ms) {
 // Movement (px) after which a press is treated as a scroll/drag instead of a tap.
 const TAP_MOVE_THRESHOLD = 10;
 const SLIDER_DRAG_THRESHOLD = 8;
+const EXPAND_DRAG_THRESHOLD = 4;
 const PENDING_VALUE_TIMEOUT = 5000;
 // How long to wait for the device to report one step before sending the next.
 const STEP_TIMEOUT = 3000;
@@ -1772,14 +1773,14 @@ class HatchCard extends i$1 {
         const preview = this._sliderPreview;
         const shown = preview && preview.key === key ? preview.value : value;
         const percent = Math.max(0, Math.min(100, (shown / max) * 100));
-        const slider = { key, min, max, step, onCommit };
+        const slider = { key, min, max, step, onCommit, value };
         // The large slider is drawn from the same values, later in this render.
         this._sliders[key] = { ...slider, label, color, shown, percent };
 
         return b`
             <div class="control-row">
                 <ha-icon icon="${icon}"></ha-icon>
-                <div class="slider-container ${preview && preview.key === key ? 'dragging' : ''}"
+                <div class="slider-container ${this._config.expand_sliders ? 'handle' : ''} ${preview && preview.key === key ? 'dragging' : ''}"
                     style="--control-color: ${color}"
                     @pointerdown="${(e) => this._sliderPointerDown(e, slider)}"
                     @pointermove="${this._sliderPointerMove}"
@@ -1814,6 +1815,9 @@ class HatchCard extends i$1 {
         const rect = el.getBoundingClientRect();
         let ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
         if (slider.large) ratio = rect.height > 0 ? (rect.bottom - e.clientY) / rect.height : 0;
+        // With expand_sliders the level moves with the finger from where it is,
+        // rather than jumping to the finger.
+        else if (this._config.expand_sliders) ratio = (slider.value || 0) / slider.max + (rect.width > 0 ? (e.clientX - slider.startX) / rect.width : 0);
         const raw = Math.max(0, Math.min(1, ratio)) * slider.max;
         const stepped = Math.round(raw / slider.step) * slider.step;
         return parseFloat(Math.max(slider.min, Math.min(slider.max, stepped)).toFixed(4));
@@ -1845,14 +1849,15 @@ class HatchCard extends i$1 {
         const drag = this._sliderDrag;
         if (!drag || drag.pointerId !== e.pointerId) return;
         if (!drag.active) {
+            const threshold = this._config.expand_sliders ? EXPAND_DRAG_THRESHOLD : SLIDER_DRAG_THRESHOLD;
             const dx = Math.abs(e.clientX - drag.startX);
             const dy = Math.abs(e.clientY - drag.startY);
-            if (dy > SLIDER_DRAG_THRESHOLD && dy >= dx) {
+            if (dy > threshold && dy >= dx) {
                 this._sliderMoved = true;
                 this._sliderDrag = null;
                 return;
             }
-            if (dx > SLIDER_DRAG_THRESHOLD) this._startSliderDrag(e);
+            if (dx > threshold) this._startSliderDrag(e);
             return;
         }
         e.preventDefault();
@@ -2276,7 +2281,7 @@ class HatchCard extends i$1 {
         const large = { ...slider, large: true };
         return b`
             <div class="hc-slider-value">${Math.round(slider.percent)}%</div>
-            <div class="slider-container large ${this._sliderPreview ? 'dragging' : ''}" style="--control-color: ${slider.color}"
+            <div class="slider-container large handle ${this._sliderPreview ? 'dragging' : ''}" style="--control-color: ${slider.color}"
                 @pointerdown="${(e) => this._sliderPointerDown(e, large)}"
                 @pointermove="${this._sliderPointerMove}"
                 @pointerup="${this._sliderPointerUp}"
@@ -4120,6 +4125,29 @@ class HatchCard extends i$1 {
                 height: 0;
             }
             .slider-input::-moz-range-thumb { width: 0; height: 0; border: 0; }
+            /* A grab handle at the end of the fill, which keeps room for it at 0%. */
+            .slider-container.handle .slider-fill { min-width: 20px; border-radius: inherit; }
+            .slider-container.handle .slider-fill::after {
+                content: "";
+                position: absolute;
+                top: 25%;
+                right: 8px;
+                width: 4px;
+                height: 50%;
+                border-radius: 2px;
+                background: #fff;
+                box-shadow: 0 0 2px rgba(0, 0, 0, 0.45);
+                transition: transform 120ms ease-out;
+            }
+            .slider-container.handle.dragging .slider-fill::after { transform: scale(1.5, 1.2); }
+            .slider-container.large.handle .slider-fill { min-height: 28px; }
+            .slider-container.large.handle .slider-fill::after {
+                top: 12px;
+                right: calc(50% - 20px);
+                width: 40px;
+                height: 4px;
+            }
+            .slider-container.large.handle.dragging .slider-fill::after { transform: scale(1.2, 1.5); }
             .slider-container.large {
                 flex: none;
                 align-self: center;
