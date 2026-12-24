@@ -2048,6 +2048,8 @@ class HatchCard extends LitElement {
         const { light_entity: light, media_player_entity: player } = this._config;
         const lightOn = () => this.hass.states[light]?.state === 'on';
         const playing = () => this.hass.states[player]?.state === 'playing';
+        // A Rest Baby sends its last reported volume again with every sound.
+        const volumeSet = () => Math.abs((this.hass.states[player]?.attributes.volume_level ?? 0) * 100 - volume) < 1;
         return this._run(target, async (step) => {
             if (light && brightness === 0 && lightOn()) {
                 await step('light', 'turn_off', { entity_id: light }, () => !lightOn());
@@ -2056,7 +2058,7 @@ class HatchCard extends LitElement {
                 await step('media_player', this._stopSoundService(), { entity_id: player }, () => !playing());
             }
             if (volume !== undefined) {
-                await step('media_player', 'volume_set', { entity_id: player, volume_level: volume / 100 });
+                await step('media_player', 'volume_set', { entity_id: player, volume_level: volume / 100 }, volumeSet);
             }
             if (light && brightness !== 0 && (brightness !== undefined || color)) {
                 const data = { entity_id: light };

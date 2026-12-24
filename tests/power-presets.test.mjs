@@ -3,7 +3,7 @@
 // as the real one does.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { test, after } from "node:test";
+import { test, after, afterEach } from "node:test";
 import { defaultPreset, minutesNow, parseFrom, resolvePresets } from "../src/presets.js";
 
 const require = createRequire(import.meta.url);
@@ -17,6 +17,8 @@ console.info = () => {};
 customElements.define("ha-form", class extends dom.window.HTMLElement {});
 await import("../hatch-card.js");
 after(() => dom.window.close());
+// A card left behind by a failed test keeps its timer, and node, running.
+afterEach(() => document.querySelectorAll("hatch-card").forEach((card) => card.remove()));
 
 const MP = "media_player.hatch";
 const LIGHT = "light.hatch";
@@ -44,10 +46,11 @@ function makeHatch(config = {}, { light = "off", media = "idle", states = {}, fa
   }, REPORT_DELAY);
   hass.callService = async (domain, service, data) => {
     const states = card.hass.states;
-    calls.push({ call: `${domain}.${service}`, data, light: states[LIGHT].state, media: states[MP].state });
+    calls.push({ call: `${domain}.${service}`, data, light: states[LIGHT].state, media: states[MP].state, volume: states[MP].attributes.volume_level });
     if (fail.includes(`${domain}.${service}`)) throw new Error("no connection");
     if (service === "turn_on") report(LIGHT, "on");
     if (service === "turn_off") report(LIGHT, "off");
+    if (service === "volume_set") report(MP, null, { volume_level: data.volume_level });
     if (service === "media_stop") report(MP, "idle");
     if (service === "media_play") report(MP, "playing");
     if (service === "select_sound_mode") report(MP, "playing", { sound_mode: data.sound_mode });
@@ -133,6 +136,16 @@ test("power starts the preset for the time of day", async () => {
   assert.deepEqual(calls[1].data, { entity_id: LIGHT, brightness_pct: 30, rgb_color: [255, 0, 0] });
   assert.equal(calls[2].data.sound_mode, "Ocean");
   assert.equal(calls[2].light, "on");
+  card.remove();
+});
+
+test("a preset's sound waits for its volume, which a Rest Baby sends again with the sound", async () => {
+  const { card, calls } = makeHatch({ show_presets: true, presets: [{ name: "Nap", brightness: 50, sound_mode: "Ocean", volume: 10 }] }, { light: "on" });
+  await card.updateComplete;
+  $(card, ".presets-row button").click();
+  await idle(card);
+  assert.equal(calls.at(-1).call, "media_player.select_sound_mode");
+  assert.equal(calls.at(-1).volume, 0.1);
   card.remove();
 });
 
