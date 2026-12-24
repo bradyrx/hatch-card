@@ -130,10 +130,10 @@ function minutesNow(timeZone, now = new Date()) {
  *
  * Author: eyalgal
  * License: MIT
- * Version: 2.1.0
+ * Version: 2.2.0
  */
 
-const cardVersion = "2.1.0";
+const cardVersion = "2.2.0";
 console.info(`%c HATCH-CARD %c v${cardVersion} `, "color: white; background: #039be5; font-weight: 700;", "color: #039be5; background: white; font-weight: 700;");
 
 // Keys are normalized with soundKey(): lower case, without spaces, "_" or "-".
