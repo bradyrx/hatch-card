@@ -317,3 +317,26 @@ test("each line of presets takes one grid row", () => {
   assert.equal(some(4) - some(0), 1);
   assert.equal(some(5) - some(4), 1);
 });
+
+test("timer presets read as asked, in the order given", async () => {
+  const { card } = makeHatch({ show_timer: true, timer_entity: "timer.t", timer_presets: [30, 45, 60, 90, 120, 75] }, { states: { "timer.t": { state: "idle", attributes: {} } } });
+  await card.updateComplete;
+  assert.deepEqual([...card.shadowRoot.querySelectorAll(".timer-buttons button")].map((b) => b.textContent.trim()), ["30m", "45m", "1h", "1.5h", "2h", "1h15m"]);
+});
+
+test("an icon without actions is not a button", async () => {
+  const none = { action: "none" };
+  for (const layout of ["vertical", "horizontal"]) {
+    const { card, calls } = makeHatch({ layout, tap_action: none, hold_action: none });
+    await card.updateComplete;
+    const icon = $(card, ".icon-container");
+    assert.equal(icon.getAttribute("role"), "img");
+    pointer(icon, "pointerdown", 5, 5);
+    pointer(icon, "pointerup", 5, 5);
+    await idle(card);
+    assert.equal(calls.length, 0);
+    const other = makeHatch({ layout }).card;
+    await other.updateComplete;
+    assert.equal($(other, ".icon-container").getAttribute("role"), "button");
+  }
+});
