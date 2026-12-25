@@ -1,6 +1,6 @@
 {
   "name": "hatch-card",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Sound, light and a sleep timer for any speaker or sound machine. Built for and tested on the Hatch Rest.",
   "type": "module",
   "main": "hatch-card.js",

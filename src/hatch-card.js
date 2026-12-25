@@ -5,13 +5,13 @@
  *
  * Author: eyalgal
  * License: MIT
- * Version: 2.2.0
+ * Version: 2.2.1
  */
 import { LitElement, html, css } from "lit";
 import { live } from "lit/directives/live.js";
 import { PRESET_MAX_LENGTH, PRESET_NAME_MAX_LENGTH, defaultPreset, encodePreset, minutesNow, resolvePresets } from "./presets.js";
 
-const cardVersion = "2.2.0";
+const cardVersion = "2.2.1";
 console.info(`%c HATCH-CARD %c v${cardVersion} `, "color: white; background: #039be5; font-weight: 700;", "color: #039be5; background: white; font-weight: 700;");
 
 // Keys are normalized with soundKey(): lower case, without spaces, "_" or "-".
@@ -224,6 +224,8 @@ function formatTimerDuration(minutes) {
     } else if (minutes === 60) {
         return "1h";
     } else if (minutes % 60 === 0) {
+        return `${minutes / 60}h`;
+    } else if (minutes % 30 === 0) {
         return `${minutes / 60}h`;
     } else {
         return `${Math.floor(minutes / 60)}h${minutes % 60}m`;
@@ -1252,15 +1254,15 @@ class HatchCard extends LitElement {
         return html`
             <div class="content-wrapper">
                 <div class="header">
-                    <div class="icon-container"
+                    <div class="icon-container ${this._iconActs() ? '' : 'inert'}"
                         @pointerdown="${this._handlePressStart}"
                         @pointermove="${this._handlePressMove}"
                         @pointerup="${this._handlePressEnd}"
                         @pointercancel="${this._cancelPress}"
                         @click="${(e) => e.stopPropagation()}"
                         @keydown="${this._handleIconKeydown}"
-                        role="button"
-                        tabindex="0"
+                        role="${this._iconActs() ? "button" : "img"}"
+                        tabindex="${this._iconActs() ? 0 : -1}"
                         aria-label="${name}"
                     >
                         ${this._renderIconOrPhoto(isOn, lightColor, activeIcon)}
@@ -1301,14 +1303,14 @@ class HatchCard extends LitElement {
                 <div class="vertical-top-block">
                     <div class="vertical-icon-container">
                         ${this._config.show_volume_buttons ? this._renderVolumeButton(-Math.abs(this._config.volume_step), 'mdi:volume-minus', lightColor) : ''}
-                        <div class="icon-container" 
+                        <div class="icon-container ${this._iconActs() ? '' : 'inert'}" 
                             @pointerdown="${this._handlePressStart}"
                             @pointermove="${this._handlePressMove}"
                             @pointerup="${this._handlePressEnd}"
                             @pointercancel="${this._cancelPress}"
                             @keydown="${this._handleIconKeydown}"
-                            role="button"
-                            tabindex="0"
+                            role="${this._iconActs() ? "button" : "img"}"
+                            tabindex="${this._iconActs() ? 0 : -1}"
                             aria-label="${name}"
                         >
                             ${this._renderIconOrPhoto(isOn, lightColor, activeIcon, true)}
@@ -2985,6 +2987,11 @@ class HatchCard extends LitElement {
         return html`<div class="warning-msg">${message}</div>`;
     }
 
+    _iconActs() {
+        const { tap_action: tap, hold_action: hold, double_tap_action: double } = this._config;
+        return [tap, hold, double].some((a) => a && a.action !== 'none');
+    }
+
     _handleAction(action) {
         if (!action || action.action === 'none') return;
         this._vibrate();
@@ -3747,6 +3754,7 @@ class HatchCard extends LitElement {
                 transform: none;
                 margin-left: 0;
             }
+            .icon-container.inert { cursor: default; pointer-events: none; }
             .icon-container {
                 display: flex;
                 align-items: center;
@@ -4087,6 +4095,9 @@ class HatchCard extends LitElement {
             .action-button:focus-visible {
                 box-shadow: 0 0 0 2px var(--control-color, var(--_focus-color));
             }
+            /* Room for five presets and Cancel on a phone. */
+            .timer-buttons .action-button { min-width: 0; padding: 0 4px; }
+            .timer-buttons .action-button.danger { flex: 0 0 auto; padding: 0 8px; }
             .action-button.tinted {
                 background-color: color-mix(in srgb, var(--control-color) var(--_control-bg-amount), transparent);
                 color: var(--control-color);
